@@ -9,8 +9,7 @@ import output_json from "../utils/output_json";
 import { ExtractFunctionCallsResult } from '../types/ExtractFunctionCallsResult';
 import { useAst } from "./useAst";
 import { typeAwarePatternMatch } from "../patternOperations/typeAwarePatternMatch";
-import { MatchClientPattern, PatternCount } from '../types/OutputTypes';
-import { DetectionOutput, integrate_type } from '../types/OutputTypes';
+import { MatchClientPattern, PatternCount, DetectionOutput } from '../types/outputTypes';
 
 // パターンの出現回数をカウント
 const countPatterns = (patterns: ExtractFunctionCallsResult[][][]): PatternCount[] => {
@@ -68,7 +67,7 @@ export type ExtendedDetectionOutput = DetectionOutput & {
 // mode 0: コードのみ（型情報なし）
 // mode 1: コード + 型の完全一致（"object" は "object" とのみ一致）
 // mode 2: コード + 型一致 + object キー部分一致（"object:{key}" は上位キーを持つターゲットにもマッチ）
-// mode 3: TODO:object キー名 + 値の型まで確認
+// mode 3: object キー名 + 値の型
 // mode 4: TODO:実際の値まで確認
 export const detectByPattern = async (
   matchDir: string,

@@ -1,10 +1,8 @@
 import * as path from 'path';
 import { CallModuleAndFuncList } from '../../types/ModuleList';
 import { getImportAndPath } from '../../utils/getImportAndPath';
+import { hasSourceExtension } from '../../utils/getAllFiles';
 import { OutboundFileDependencies } from '../../types/FileDependencies';
-
-// 解析対象とするファイルの拡張子
-const SUPPORTED_EXTENSIONS = ['.js', '.ts', '.jsx', '.tsx'];
 
 /**
  * プロジェクト内の全ファイルパスを受け取り、ファイルの依存関係グラフを構築する
@@ -12,7 +10,7 @@ const SUPPORTED_EXTENSIONS = ['.js', '.ts', '.jsx', '.tsx'];
  * @returns ファイルごとの（アウトバウンド）依存関係の配列
  */
 export function getFileRelated(all_filePaths: string[]): OutboundFileDependencies[] {
-  const relevantFiles = all_filePaths.filter((filePath) => SUPPORTED_EXTENSIONS.some((ext) => filePath.endsWith(ext)));
+  const relevantFiles = all_filePaths.filter(hasSourceExtension);
   const allCalledUserFunc: CallModuleAndFuncList[] = relevantFiles.flatMap((filePath) =>
     getImportAndPath(filePath, 0) as CallModuleAndFuncList[]
   );

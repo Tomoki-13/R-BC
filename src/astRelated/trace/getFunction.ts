@@ -3,6 +3,7 @@ import traverse from '@babel/traverse';
 import * as t from '@babel/types';
 
 import { createAstFromFile } from '../base/createAstFromFile';
+import { hasSourceExtension } from '../../utils/getAllFiles';
 import { FunctionMetaInfo, FunctionInfo_funcRange } from '../../types/FunctionInfo';
 
 // mode = 0:exportされている関数のみを抽出, mode = 1:全ての関数を抽出
@@ -11,7 +12,7 @@ export const getFunction = async (filePath: string, mode = 0): Promise<FunctionI
   const explicitlyExportedNames = new Set<string>();
 
   try {
-    if (filePath.endsWith('.js') || filePath.endsWith('.ts') || filePath.endsWith('.jsx') || filePath.endsWith('.tsx')) {
+    if (hasSourceExtension(filePath)) {
       const fileContent: string = await fs.readFile(filePath, 'utf8');
 
       // createAstFromFileを使用

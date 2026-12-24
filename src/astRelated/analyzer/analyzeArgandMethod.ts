@@ -9,6 +9,7 @@ import { InboundFunctionDependencies } from '../../types/FileDependencies';
 import { VariableUsage } from '../../types/VariableUsage';
 import { ExtractFunctionCallsResult } from '../../types/ExtractFunctionCallsResult';
 import { createAstFromFile } from '../base/createAstFromFile';
+import { hasSourceExtension } from '../../utils/getAllFiles';
 
 /**
  * 指定ファイル内で funcName を使用している呼び出し箇所をASTで解析し、
@@ -40,12 +41,7 @@ export const analyzeArgAndMethod = async (
     const syncResults: ExtractFunctionCallsResult[] = [];
     const promises: Promise<ExtractFunctionCallsResult | null>[] = [];
 
-    if (
-      !filePath.endsWith('.js') &&
-      !filePath.endsWith('.ts') &&
-      !filePath.endsWith('.jsx') &&
-      !filePath.endsWith('.tsx')
-    ) {
+    if (!hasSourceExtension(filePath)) {
       return [];
     }
 

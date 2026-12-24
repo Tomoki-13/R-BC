@@ -1,5 +1,4 @@
 import { ExtractFunctionCallsResult } from '../types/ExtractFunctionCallsResult';
-import patternUtils from './patternUtils';
 
 /**
  * ---数字（例: ---1, ---2）を正規表現の名前付きキャプチャグループ（例: (?<variable1>[\w-]+)）に置換する処理
@@ -155,9 +154,8 @@ function transformArgumrnt(str: string): string {
 /**
  * 文字列配列(string[][][])に対して、変数の置換(prep_repl)、引数の抽象化(transformArgumrnt)、エスケープ(replaceQuoteAndasterisk)などを一括適用し、正規表現パターンへと変換する処理
  * @param respattern 処理対象の文字列パターン
- * @param mode 1の場合は重複削除処理をスキップする
  */
-function abstStr(respattern: string[][][], mode: number = 0): string[][][] {
+function abstStr(respattern: string[][][]): string[][][] {
   let copiedRespattern: string[][][] = respattern.map(arr2d => arr2d.map(arr1d => [...arr1d]));
   for (let i = 0; copiedRespattern.length > i; i++) {
     for (let j = 0; copiedRespattern[i].length > j; j++) {
@@ -180,29 +178,6 @@ function abstStr(respattern: string[][][], mode: number = 0): string[][][] {
     }
   }
 
-  if (mode === 1) {
-    return copiedRespattern;
-  }
-
-  //重複パターンの削除copiedRespattern[i][j]
-  for (let i = copiedRespattern.length - 1; i >= 0; i--) {
-    if (Array.isArray(copiedRespattern[i])) {
-      for (let j = copiedRespattern[i].length - 1; j >= 0; j--) {
-        if (Array.isArray(copiedRespattern[i][j])) {
-          const uniqueElements = [...new Set(copiedRespattern[i][j])];
-          copiedRespattern[i][j] = uniqueElements;
-          if (copiedRespattern[i][j].length === 0) {
-            copiedRespattern[i].splice(j, 1);
-          }
-        }
-      }
-
-      // 外部の配列が空なら削除
-      if (copiedRespattern[i].length === 0) {
-        copiedRespattern.splice(i, 1);
-      }
-    }
-  }
   return copiedRespattern;
 }
 
@@ -226,7 +201,7 @@ function typeAwareAbstStr(respattern: ExtractFunctionCallsResult[][][]): Extract
     patternGroup.map(block =>
       block.map(item => item.FunctionCallCode)
     ));
-  tempStringPattern = abstStr(tempStringPattern, 1);
+  tempStringPattern = abstStr(tempStringPattern);
 
   for (let i = 0; i < copiedRespattern.length; i++) {
     for (let j = 0; j < copiedRespattern[i].length; j++) {
@@ -238,174 +213,8 @@ function typeAwareAbstStr(respattern: ExtractFunctionCallsResult[][][]): Extract
   return copiedRespattern;
 }
 
-/**
- * 型情報オブジェクト配列(ExtractFunctionCallsResult[][][])から、コード文字列部分(FunctionCallCode)のみを抽出して string[][][] に変換する処理
- */
-const extractFunctionCallCodes = (
-  data: ExtractFunctionCallsResult[][][]
-): string[][][] => {
-  return data.map(level1 =>
-    level1.map(level2 =>
-      level2.map(item => item.FunctionCallCode)
-    )
-  );
-};
-
-/**
- * 文字列配列(string[][][])から、空の型情報オブジェクト(ExtractFunctionCallsResult)を持つ配列へと復元する処理
- */
-const restoreExtractFunctionCallsResult = (
-  data: string[][][]
-): ExtractFunctionCallsResult[][][] => {
-  return data.map(level1 =>
-    level1.map(level2 =>
-      level2.map(code => ({
-        FunctionCallCode: code,
-        filePath: "",
-        line: 0,
-        argTypes: [],
-        argContexts: []
-      }))
-    )
-  );
-};
-
-/**
- * パターンの空白文字を正規化し、包含関係にある重複パターン(短い方)を削除して整理する関数
- */
-const formatAndIntegratePattern = (
-  pattern: string[][],
-): string[][] => {
-  // 1. 空白・タブ・改行の削除と正規化
-  let formattedPattern = pattern.map(subPattern =>
-    subPattern.map(item => item.trim().replace(/\s+/g, ' '))
-  );
-  let tmp_pattern = formattedPattern.map(arr1d => [...arr1d]);
-  
-  let indicesToRemove: number[] = [];
-  for (let j = 0; j < tmp_pattern.length; j++) {
-    for (let k = j + 1; k < tmp_pattern.length; k++) {
-      if (isCompareElement(tmp_pattern[j], tmp_pattern[k])) {
-        if (tmp_pattern[j].length > tmp_pattern[k].length) {
-          indicesToRemove.push(k);
-        } else {
-          indicesToRemove.push(j);
-        }
-      }
-    }
-  }
-
-  indicesToRemove.sort((a, b) => b - a);
-  indicesToRemove = [...new Set(indicesToRemove)];
-
-  if (indicesToRemove.length > 0) {
-    for (const index of indicesToRemove) {
-      formattedPattern.splice(index, 1);
-    }
-  }
-  
-  formattedPattern = patternUtils.alignNumbersInPattern(formattedPattern).after;
-  return formattedPattern;
-};
-
-/**
- * 2つの配列(arr1, arr2)が包含関係にある、または完全に一致するかを判定する処理
- */
-function isCompareElement(arr1: string[], arr2: string[]): boolean {
-  if (arr1.length !== arr2.length) {
-    let long: string[] = [];
-    let short: string[] = [];
-    if (arr1.length < arr2.length) {
-      long = arr2;
-      short = arr1;
-    } else {
-      long = arr1;
-      short = arr2;
-    }
-    if (isEqualCheck(short, long)) {
-      return true;
-    }
-  } else {
-    for (let i = 0; i < arr1.length; i++) {
-      if (arr1[i] !== arr2[i]) return false;
-    }
-    return true;
-  }
-  return false;
-}
-
-/**
- * short配列の要素が、順不同で全てlong配列に含まれているかをチェックする処理
- */
-function isEqualCheck(short: string[], long: string[]): boolean {
-  let judge: boolean[] = [];
-  for (let i = 0; i < short.length; i++) {
-    judge.push(false);
-  }
-  for (let i = 0; i < short.length; i++) {
-    for (let j = 0; j < long.length; j++) {
-      if (short[i] === long[j]) {
-        judge[i] = true;
-        break;
-      }
-    }
-  }
-  return judge.every(val => val);
-}
-
-/** 
- * 抽象化処理後の最終的なパターン群(string[][][])に対し、
- * クライアント(string[][])の内部にあるブロック(string[])間の重複のみを統合する処理
- */
-const deduplicateFinalPatterns = (patterns: string[][][]): string[][][] => {
-  // --- ブロック(string[])から数字を無視したシグネチャを作る関数 ---
-  const getNormalizedBlockSignature = (block: string[]): string => {
-    let str = block.join('\n');
-    const matches = str.match(/variable\d+/g);
-    if (matches) {
-      const uniqueVars = Array.from(new Set(matches));
-      uniqueVars.forEach((v, index) => {
-        const regex = new RegExp(v + '(?!\\d)', 'g');
-        str = str.replace(regex, `__VAR_${index + 1}__`);
-      });
-    }
-    return str;
-  };
-
-  // --- ブロック内のvariable数字の最小値を取得する関数 ---
-  const getMinNum = (b: string[]) => {
-    const bStr = b.join('\n');
-    const nums = (bStr.match(/variable\d+/g) || []).map(s => parseInt(s.replace('variable', ''), 10));
-    return nums.length > 0 ? Math.min(...nums) : Infinity;
-  };
-
-  // 各クライアントごとに、内部のブロック重複を排除して返す
-  return patterns.map(clientPattern => {
-    const uniqueMap = new Map<string, string[]>();
-    
-    for (const block of clientPattern) {
-      const sig = getNormalizedBlockSignature(block);
-      
-      if (!uniqueMap.has(sig)) {
-        uniqueMap.set(sig, block);
-      } else {
-        const existingBlock = uniqueMap.get(sig)!;
-        if (getMinNum(block) < getMinNum(existingBlock)) {
-          uniqueMap.set(sig, block); // 数字が小さい方で上書き
-        }
-      }
-    }
-    
-    return Array.from(uniqueMap.values());
-  });
-};
-
 export default {
   escapeFunc,
   abstStr,
   typeAwareAbstStr,
-  extractFunctionCallCodes,
-  restoreExtractFunctionCallsResult,
-  formatAndIntegratePattern,
-  deduplicateFinalPatterns
 };

@@ -82,6 +82,9 @@ export const getAllFilesRecursively = async (targetPath: string): Promise<string
   return results;
 };
 
+/** 拡張子が SOURCE_EXTENSIONS のどれかなら true */
+export const hasSourceExtension = (filePath: string): boolean => SOURCE_EXTENSIONS.has(path.extname(filePath));
+
 const isAnalyzableSourceFile = (filePath: string): boolean => {
   const fileName = path.basename(filePath);
   const ext = path.extname(fileName);

@@ -1,9 +1,10 @@
 import { promises as fsPromises } from 'fs';
-import * as parser from '@babel/parser';
 import traverse, { NodePath } from '@babel/traverse';
 import * as t from '@babel/types';
 
 import { ModuleExportProperty } from '../../types/FunctionInfo';
+import { createAstFromFile } from '../base/createAstFromFile';
+import { hasSourceExtension } from '../../utils/getAllFiles';
 // TODO: 組み込みがまだ module.id.exports が判定できるように組み込む
 
 /**
@@ -34,15 +35,15 @@ export const getExportModuleProperty = async (
   // 関数内で結果配列を初期化 (引数での受け取りを廃止)
   const resultArray: ModuleExportProperty[] = [];
   try {
-    if (!filePath.endsWith('.js') && !filePath.endsWith('.ts')) {
+    if (!hasSourceExtension(filePath)) {
       return resultArray;
     }
 
     const fileContent: string = await fsPromises.readFile(filePath, 'utf8');
-    const parsed = parser.parse(fileContent, {
-      sourceType: 'unambiguous',
-      plugins: ['typescript', 'decorators-legacy'],
-    });
+    const parsed = createAstFromFile(filePath, fileContent);
+    if (!parsed) {
+      return resultArray;
+    }
 
     traverse(parsed, {
       AssignmentExpression(path: NodePath<t.AssignmentExpression>) {
