@@ -17,12 +17,17 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
  * @param commit - チェックアウトするコミットのハッシュ
  */
 export const cloneRepoWithCommit = async (repo: string, clone_dir: string, commit: string): Promise<string | null> => {
-  const token = process.env.GITHUB_ACCESS_TOKEN;
+  // GITHUB_TOKEN（setup.ts と同じ名前）。GITHUB_ACCESS_TOKEN は以前の名前
+  const token = process.env.GITHUB_TOKEN || process.env.GITHUB_ACCESS_TOKEN;
 
-  // トークンがある場合は認証情報付きのURLを、ない場合は通常のURLを使用
-  const repoUrl = token
-    ? `https://x-access-token:${token}@github.com/${repo}.git`
-    : `https://github.com/${repo}.git`;
+  // トークンは http.https://github.com/.extraheader として環境変数（GIT_CONFIG_COUNT/KEY/VALUE・git 2.31 以降）で渡し、
+  // clone の URL・.git/config・コマンドの引数に残さない
+  const repoUrl = `https://github.com/${repo}.git`;
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  if (token) {
+    const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
+    Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}` });
+  }
 
   // user/repo 形式であることを確認し分割
   const match = repo.match(/^([^/]+)\/([^/]+)$/);
@@ -50,7 +55,7 @@ export const cloneRepoWithCommit = async (repo: string, clone_dir: string, commi
 
   try {
     const cloneCommand = `git clone ${repoUrl} ${repoDir}`;
-    await execAsync(cloneCommand);
+    await execAsync(cloneCommand, { env });
     await sleep(1000);
 
     const checkoutCommand = `git checkout ${commit}`;

@@ -4,7 +4,7 @@ v8.setFlagsFromString('--expose_gc');
 import path from 'path';
 import fs from 'fs';
 
-import { createOnlyCall, createPattern } from './core/createPattern';
+import { createPattern } from './core/createPattern';
 import { support_detectByPatternWithStats } from './core/detectByPattern';
 import { TargetInput } from './types/TargetInput';
 import { ExecutionStat, CSV_HEADER, statToCsvRow } from './types/ExecutionStat';
@@ -41,8 +41,8 @@ const RUN_ID: string = process.env.BCPG_RUN_ID ?? output_json.formatDateTime(new
 // モードに応じて出力先を自動切替: 0 → method / 1 → type-method / 2 → type-method-object
 const OUTPUT_BASE: string = path.resolve(__dirname,
   DETECTION_MODE === 0 ? `../../outputs/history/R-BC/method/${RUN_ID}` :
-  DETECTION_MODE === 1 ? `../../outputs/history/R-BC/type-method/${RUN_ID}` :
-                         `../../outputs/history/R-BC/type-method-object/${RUN_ID}`
+    DETECTION_MODE === 1 ? `../../outputs/history/R-BC/type-method/${RUN_ID}` :
+      `../../outputs/history/R-BC/type-method-object/${RUN_ID}`
 );
 
 (async () => {
@@ -103,17 +103,10 @@ const OUTPUT_BASE: string = path.resolve(__dirname,
     let patternAnalyzedCount = 0;
 
     try {
-      if (DETECTION_MODE === 0) {
-        // 関数のみ: 呼び出しパターンだけで解析
-        const createRes = await createOnlyCall(getPatternDir, libName, create_outputDir);
-        lastpatterns = createRes.patterns;
-        patternAnalyzedCount = createRes.summary.analyzedClients;
-      } else {
-        // 型あり: 引数の型情報も含めて解析
-        const createRes = await createPattern(getPatternDir, libName, create_outputDir, DETECTION_MODE);
-        lastpatterns = createRes.convertedPattern;
-        patternAnalyzedCount = createRes.stats.validClients;
-      }
+      // パターンはどの検出モードも同じ．モードの違いは照合（typeAwarePatternMatch）で型・キーを見るかだけ
+      const createRes = await createPattern(getPatternDir, libName, create_outputDir);
+      lastpatterns = createRes.convertedPattern;
+      patternAnalyzedCount = createRes.stats.validClients;
 
       const statsResult = await support_detectByPatternWithStats(
         getPatternDir, matchDir, libName, lastpatterns, detect_outputDir, true, DETECTION_MODE
@@ -236,7 +229,7 @@ const OUTPUT_BASE: string = path.resolve(__dirname,
   // all + no_unknown を交互に並べた比較用（同一ライブラリの行が隣接）
   const combinedStats: ExecutionStat[] = [];
   for (let i = 0; i < Math.max(executionStats.length, noUnknownExecutionStats.length); i++) {
-    if (i < executionStats.length)          combinedStats.push(executionStats[i]);
+    if (i < executionStats.length) combinedStats.push(executionStats[i]);
     if (i < noUnknownExecutionStats.length) combinedStats.push(noUnknownExecutionStats[i]);
   }
   if (combinedStats.length > 0) {

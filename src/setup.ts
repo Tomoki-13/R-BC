@@ -31,7 +31,17 @@ const JSON_FILE = path.join(WORK_DIR, '../datasets', 'test_result.json');
 
 // トークン設定（.envから取得、なければ空文字にして非公開リポジトリ以外をクローン）
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
-const USE_GITHUB_TOKEN = GITHUB_TOKEN.length > 0;
+
+/**
+ * git clone / fetch に渡す環境変数。トークンは http.https://github.com/.extraheader として
+ * GIT_CONFIG_COUNT/KEY/VALUE（git 2.31 以降）で渡し、clone の URL・.git/config・コマンドの引数に残さない
+ */
+function gitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  if (!GITHUB_TOKEN) return env;
+  const basic = Buffer.from(`x-access-token:${GITHUB_TOKEN}`).toString('base64');
+  return { ...env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}` };
+}
 
 // スリープ関数の定義（サーバー負荷軽減・API制限回避用）
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -82,8 +92,86 @@ function extractUpdatesFromResults(testResults: any[]): TargetUpdate[] {
   return Array.from(updatesMap.values());
 }
 
+/** .git 以外の中身があるか（.git だけのディレクトリは過去の clone 失敗の残骸） */
+function hasRepoContent(repoDir: string): boolean {
+  try {
+    return fs.readdirSync(repoDir).some(name => name !== '.git');
+  } catch {
+    return false;
+  }
+}
+
+/** 作業ツリーの HEAD のコミット（読めなければ null） */
+function headCommit(repoPath: string): string | null {
+  try {
+    return execSync('git rev-parse HEAD', { cwd: repoPath, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return null;
+  }
+}
+
+/** クローンに commitId のコミットがあるか */
+function hasCommit(repoPath: string, commitId: string): boolean {
+  try {
+    execSync(`git cat-file -e ${commitId}^{commit}`, { stdio: 'ignore', cwd: repoPath });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * commitId がクローンに無ければ、origin から1回だけ取り寄せる（BC-LC の setup と同じ）
+ *   force push で枝から外れたコミットも、GitHub は SHA 指定で返すことがある
+ *   戻り値: commitId がクローンにある=true / fetched=今回ネットワークに出たか
+ */
+function ensureCommit(repoPath: string, commitId: string): { ok: boolean; fetched: boolean } {
+  if (hasCommit(repoPath, commitId)) return { ok: true, fetched: false };
+  try {
+    execSync(`git fetch --quiet origin ${commitId}`, { stdio: 'ignore', cwd: repoPath, timeout: 120_000, env: gitEnv() });
+  } catch {
+    return { ok: false, fetched: true };
+  }
+  return { ok: hasCommit(repoPath, commitId), fetched: true };
+}
+
+/**
+ * 作業ツリーを commitId にそろえ、解析に使わないファイルを消す（新規・既存の共通手順）
+ *   checkout -f: 前の時点のファイルが残っていても上書きする / clean -fdx: そのコミットに無いファイル（node_modules 等）を消す
+ *   package-lock.json と node_modules は checkout の後に消す（checkout の前に消すと、追跡されているファイルの削除が
+ *   ローカルの変更とみなされ、checkout が失敗することがある）
+ *   成功=true（HEAD が commitId になった）
+ */
+function checkoutTo(repoPath: string, commitId: string): boolean {
+  try {
+    execSync(`git checkout -f --detach ${commitId}`, { stdio: 'ignore', cwd: repoPath });
+    execSync('git clean -fdx', { stdio: 'ignore', cwd: repoPath });
+  } catch {
+    return false;
+  }
+  fs.rmSync(path.join(repoPath, 'package-lock.json'), { force: true });
+  fs.rmSync(path.join(repoPath, 'node_modules'), { recursive: true, force: true });
+  return headCommit(repoPath) === commitId;
+}
+
+/** repo とその空になった owner ディレクトリを消す（他に成功クローンがあれば owner は残す） */
+function removeRepo(cloneTargetDir: string, ownerDir: string): void {
+  if (fs.existsSync(cloneTargetDir)) {
+    fs.rmSync(cloneTargetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  }
+  try {
+    if (fs.existsSync(ownerDir) && fs.readdirSync(ownerDir).length === 0) {
+      fs.rmdirSync(ownerDir);
+    }
+  } catch { /* owner に成功クローンが残っていれば削除しない */ }
+}
+
 /**
  * 指定ディレクトリへのリポジトリクローンとチェックアウトの実行
+ *   既にあるクローンも、HEAD が commitId（テストしたときのコミット）でなければ checkout し直す
+ *   .git だけのディレクトリは残骸として消して clone し直す
+ *   commitId がクローンに無ければ origin から1回だけ取り寄せる。それでも commitId にできないクローンは消す（alldataset_clients は R-BC だけが使い、検出はディレクトリをそのまま走査するため、
+ *   違う時点のコードを残すと結果に混ざる）
  */
 async function cloneRepos(repos: any[], targetDir: string) {
   if (repos.length === 0) return;
@@ -94,44 +182,47 @@ async function cloneRepos(repos: any[], targetDir: string) {
     const cloneTargetDir = path.join(targetDir, nameWithOwner);
     const ownerDir = path.join(targetDir, nameWithOwner.split('/')[0]);
 
-    // クローン先にディレクトリが存在し、かつ空でない場合はスキップ
-    if (fs.existsSync(cloneTargetDir) && fs.readdirSync(cloneTargetDir).length > 0) {
-      console.log(`Directory ${cloneTargetDir} is not empty. Skipping clone for ${nameWithOwner}.`);
+    if (hasRepoContent(cloneTargetDir)) {
+      // 既にあるクローン: テストしたときのコミットか確かめ、違えばそろえる（ネットワークは使わない）
+      if (headCommit(cloneTargetDir) === commitId) {
+        console.log(`Already at ${commitId}: ${nameWithOwner}. Skipping.`);
+        continue;
+      }
+      console.log(`Checking out existing ${nameWithOwner} to ${commitId} ...`);
+      const { ok, fetched } = ensureCommit(cloneTargetDir, commitId);
+      if (!ok || !checkoutTo(cloneTargetDir, commitId)) {
+        console.error(`ERROR: ${nameWithOwner} cannot be checked out to ${commitId}. Removing.`);
+        removeRepo(cloneTargetDir, ownerDir);
+      }
+      if (fetched) await sleep(2000); // ネットワークに出たときだけ待つ
       continue;
+    }
+    if (fs.existsSync(cloneTargetDir)) {
+      console.log(`Removing empty (or .git only) directory: ${cloneTargetDir}`);
+      fs.rmSync(cloneTargetDir, { recursive: true, force: true });
     }
 
     console.log(`Cloning ${nameWithOwner} into ${targetDir}...`);
 
-    // クローンURLの切り替え
-    const cloneUrl = USE_GITHUB_TOKEN
-      ? `https://x-access-token:${GITHUB_TOKEN}@github.com/${nameWithOwner}.git`
-      : `https://github.com/${nameWithOwner}.git`;
+    const cloneUrl = `https://github.com/${nameWithOwner}.git`;
 
     try {
       if (!fs.existsSync(ownerDir)) {
         fs.mkdirSync(ownerDir, { recursive: true });
       }
 
-      execSync(`git clone ${cloneUrl} "${cloneTargetDir}"`, { stdio: 'ignore' });
-
-      const repoPath = path.join(targetDir, nameWithOwner);
-      if (fs.existsSync(path.join(repoPath, 'package-lock.json'))) {
-        fs.rmSync(path.join(repoPath, 'package-lock.json'), { force: true });
-      }
-      if (fs.existsSync(path.join(repoPath, 'node_modules'))) {
-        fs.rmSync(path.join(repoPath, 'node_modules'), { recursive: true, force: true });
-      }
+      execSync(`git clone ${cloneUrl} "${cloneTargetDir}"`, { stdio: 'ignore', env: gitEnv() });
 
       console.log(`Checking out commit ${commitId} ...`);
-      execSync(`git checkout ${commitId}`, { stdio: 'ignore', cwd: repoPath });
-      execSync(`git clean -fdx`, { stdio: 'ignore', cwd: repoPath });
+      if (!ensureCommit(cloneTargetDir, commitId).ok || !checkoutTo(cloneTargetDir, commitId)) {
+        throw new Error(`checkout ${commitId} failed`);
+      }
 
       console.log(`Successfully checked out ${nameWithOwner}.`);
     } catch (error) {
       console.error(`ERROR: Failed to clone or checkout ${nameWithOwner}.`);
-      if (fs.existsSync(cloneTargetDir)) {
-        fs.rmSync(cloneTargetDir, { recursive: true, force: true });
-      }
+      // クローン失敗で空になった owner ディレクトリも残さない
+      removeRepo(cloneTargetDir, ownerDir);
     }
 
     await sleep(2000);
